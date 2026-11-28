@@ -82,6 +82,11 @@ INDEX_HTML = """<!doctype html>
   .notice { margin-top:8px; padding:7px 9px; border-left:3px solid #d08700;
             background:#fffaf0; color:#7a4b00; font-size:12px; }
   .hike { border-top:1px solid #eee; padding:9px 0; cursor:pointer; }
+  /* A route entry (not a place-of-interest entry) has a tick box in its left gutter. */
+  .hike.rt { padding-left:28px; position:relative; }
+  .hike .vis { position:absolute; left:7px; top:11px; width:auto; margin:0; padding:0; cursor:pointer; }
+  .hike.off .name, .hike.off .meta, .hike.off .flags, .hike.off .passes,
+  .hike.off .note, .hike.off .muted { opacity:0.45; }
   .hike:hover { background:#f6f8fa; }
   .hike.sel { background:#eef6ff; box-shadow:inset 3px 0 0 #2563eb; }
   .hike .name { font-weight:600; }
@@ -829,8 +834,18 @@ function paintHikes(){
     const look = lineLook(e);
     e.lines.forEach(pl => { pl.setStyle(look); if (e === selectedHike) pl.bringToFront(); });
     const on = e === selectedHike;
-    e.card.className = e.baseClass + (on ? ' sel' : '');
+    e.card.className = e.baseClass + (on ? ' sel' : '') + (e.visible ? '' : ' off');
   });
+}
+function setHikeVisible(entry, on){
+  // Show/hide EVERYTHING the route put on the map — its lines, its start pin, and the
+  // places it passes / ends at — so an unticked route leaves no stray pins behind. A
+  // hidden route can't stay the highlighted one (the rest would stay faded for nothing).
+  entry.visible = on;
+  entry.layers.forEach(l => { if (on) l.group.addLayer(l.layer); else l.group.removeLayer(l.layer); });
+  if (entry.tick) entry.tick.checked = on;
+  if (!on && selectedHike === entry) selectedHike = null;
+  paintHikes();
 }
 function selectHike(entry, opts){
   // Highlight `entry` (null clears). Clicking the picked entry's card again un-picks it;
@@ -854,14 +869,18 @@ function render(hikes){
     // An unnamed route shows its reverse-geocoded place label when one was derived;
     // otherwise the truthful name (a real OSM name, or the route/<id> fallback).
     const dispName = h.place_name || h.name;
-    const marker = L.marker([h.start.lat, h.start.lon]).addTo(markers)
+    // `layers` is every map object this route owns, with the group it lives in, so the
+    // tick box can take them all off the map and put them back.
+    const st = routeStyle(idx);
+    const entry = { lines: [], layers: [], card: null, tick: null, baseClass: '',
+                    near: !!h.near_miss, visible: true };
+    hikeEntries.push(entry);
+    const own = (layer, group) => { entry.layers.push({ layer, group }); return layer; };
+    const marker = own(L.marker([h.start.lat, h.start.lon]).addTo(markers)
       .bindPopup('<b>' + esc(dispName) + '</b><br>' + h.distance_km + ' km'
-                 + (h.gain_m != null ? (', +' + h.gain_m + ' m') : ''));
+                 + (h.gain_m != null ? (', +' + h.gain_m + ' m') : '')), markers);
     // Draw the route line(s), each route in its own colour + line pattern (routeStyle).
     // geometry is a list of member ways, each an array of [lat, lon] points.
-    const st = routeStyle(idx);
-    const entry = { lines: [], card: null, baseClass: '', near: !!h.near_miss };
-    hikeEntries.push(entry);
     (h.geometry || []).forEach(way => {
       if (way && way.length >= 2){
         const pl = L.polyline(way, { color: st.color, weight: 4, opacity: entry.near ? 0.55 : 0.9,
@@ -870,7 +889,7 @@ function render(hikes){
                      + (h.gain_m != null ? (', +' + h.gain_m + ' m / -' + h.loss_m + ' m') : ''));
         // Clicking the line on the map picks the same route in the list.
         pl.on('click', () => selectHike(entry, { scroll: true }));
-        entry.lines.push(pl);
+        entry.lines.push(own(pl, routeLines));
       }
     });
     const lines = entry.lines;
@@ -895,10 +914,10 @@ function render(hikes){
                                     + ' (' + Math.round(p.distance_m) + ' m)');
       passes = '<div class="passes">passes ' + parts.join('; ') + '</div>';
       for (const p of h.pois){
-        L.circleMarker([p.lat, p.lon], { radius:6, color:'#0b7d63', weight:2,
+        own(L.circleMarker([p.lat, p.lon], { radius:6, color:'#0b7d63', weight:2,
             fillColor:'#8ce0c8', fillOpacity:0.95 }).addTo(poiMarkers)
           .bindPopup('<b>' + esc(p.name || p.label) + '</b><br>' + esc(p.label)
-                     + '<br>' + Math.round(p.distance_m) + ' m from ' + esc(dispName));
+                     + '<br>' + Math.round(p.distance_m) + ' m from ' + esc(dispName)), poiMarkers);
       }
     }
     // What the route was drawn TO, as opposed to what it passes. Pinned in its own colour
@@ -910,10 +929,10 @@ function render(hikes){
       const dname = d.label + (d.name ? ' “' + d.name + '”' : '');
       goesTo = '<div class="passes">ends ' + Math.round(d.distance_m) + ' m from the '
              + esc(dname) + '</div>';
-      L.circleMarker([d.lat, d.lon], { radius:8, color:'#c5221f', weight:3,
+      own(L.circleMarker([d.lat, d.lon], { radius:8, color:'#c5221f', weight:3,
           fillColor:'#ffd7d5', fillOpacity:0.95 }).addTo(poiMarkers)
         .bindPopup('<b>' + esc(d.name || d.label) + '</b><br>' + esc(d.label)
-                   + '<br>route ends ' + Math.round(d.distance_m) + ' m away');
+                   + '<br>route ends ' + Math.round(d.distance_m) + ' m away'), poiMarkers);
     }
     // A composed loop has no single relation id — name its constituent trails. An
     // unnamed route given a place label is marked "unnamed OSM relation" so the
@@ -929,7 +948,7 @@ function render(hikes){
       ident += pct === 0 ? '; unmarked paths only' : '; ' + pct + '% on waymarked trails';
     }
     const el = document.createElement('div');
-    entry.baseClass = h.near_miss ? 'hike near' : 'hike';
+    entry.baseClass = h.near_miss ? 'hike rt near' : 'hike rt';
     entry.card = el;
     el.className = entry.baseClass;
     el.innerHTML = '<div class="name">' + swatch(st) + esc(dispName) + '</div>'
@@ -939,7 +958,22 @@ function render(hikes){
       + passes
       + note
       + '<div class="muted">' + ident + '</div>';
+    // The tick box: on = drawn on the map. Added after innerHTML (which would otherwise
+    // wipe it) and positioned by CSS in the card's left gutter.
+    const tick = document.createElement('input');
+    tick.type = 'checkbox';
+    tick.checked = true;
+    tick.className = 'vis';
+    tick.title = 'Show this route on the map';
+    // The click must not also reach the card (which would highlight + zoom to the route).
+    tick.onclick = (ev) => { if (ev && ev.stopPropagation) ev.stopPropagation(); };
+    tick.onchange = () => setHikeVisible(entry, tick.checked);
+    entry.tick = tick;
+    el.appendChild(tick);
     el.onclick = () => {
+      // Clicking an unticked route's entry brings it back — highlighting something that
+      // isn't drawn would do nothing visible.
+      if (!entry.visible) setHikeVisible(entry, true);
       // Highlight this route (the others fade back), then frame it. Clicking the same
       // entry again clears the highlight.
       selectHike(entry, { toggle: true });

@@ -13,7 +13,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   its own colour and line pattern (nine colours, then dashed, dotted and dash-dot versions),
   with a matching sample beside its name in the list. Clicking a route in the list — or its
   line on the map — thickens that route and fades the rest; clicking the list entry again
-  clears it. Near misses are drawn fainter instead of amber.
+  clears it. Near misses are drawn fainter instead of amber. Each entry also has a tick
+  box: untick it to take that route off the map (its line, start pin and the places it
+  passes or ends at); clicking an unticked entry brings it back. GPX/GeoJSON downloads still
+  contain every listed route, ticked or not.
 
 ### Added
 

@@ -1126,7 +1126,10 @@ they hand you the routes currently listed — and the map now **draws each route
 can see the shape before you save it. Every listed route gets its own colour and line pattern
 (nine colours, then the same colours dashed, dotted, …), shown as a small sample next to its
 name in the list. Click a route in the list — or its line on the map — to highlight it and
-fade the others; click the list entry again to clear. A near-miss is drawn fainter. Over **MCP**, `find_hikes` takes a `format: "gpx" | "geojson"` argument that returns the
+fade the others; click the list entry again to clear. Each entry has a **tick box**: untick it to hide that
+route from the map (line, start pin and its place pins); click the entry to bring it back.
+The GPX/GeoJSON downloads still include every listed route, ticked or not. A near-miss is
+drawn fainter. Over **MCP**, `find_hikes` takes a `format: "gpx" | "geojson"` argument that returns the
 serialised file as text.
 
 ---

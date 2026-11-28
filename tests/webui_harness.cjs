@@ -23,6 +23,9 @@ function mkBounds(a, b) {
 const layerGroups = [];
 function mkLayerGroup() {
   const g = { _layers: [], clearLayers(){ this._layers = []; }, getLayers(){ return this._layers; },
+              // Real Leaflet semantics: adding twice is a no-op, removing a stranger is too.
+              addLayer(l){ if (!this._layers.includes(l)) this._layers.push(l); return this; },
+              removeLayer(l){ this._layers = this._layers.filter(x => x !== l); return this; },
               addTo(){ return this; } };
   layerGroups.push(g);
   return g;
@@ -102,7 +105,7 @@ function el(id) {
 global.document = {
   getElementById: el,
   createElement: () => ({ value: '', textContent: '', innerHTML: '', className: '',
-                          style: {}, appendChild(){}, _children: [] }),
+                          style: {}, appendChild(c){ this._children.push(c); }, _children: [] }),
 };
 global.window = {};
 const pendingTimers = [];
@@ -672,7 +675,43 @@ const fire = (ev, latlng) => (handlers[ev] || []).forEach(f => f({ latlng }));
   polylines[14]._click[0]();
   check('clicking the line again keeps it picked (only the list toggles)',
         / sel\b/.test(hcards[7].className));
+  // The tick box: unticking takes a route (lines, start pin, place pins) off the map.
+  const inAny = (o) => layerGroups.some(g => g._layers.includes(o));
+  const startPins = layerGroups.find(g => g._layers.length === 12 && !g._layers.includes(polylines[0]));
+  const tickOf = (i) => hcards[i]._children.find(c => c.type === 'checkbox');
+  check('every route has a tick box, ticked', hcards.every(c => tickOf(hcards.indexOf(c))
+        && tickOf(hcards.indexOf(c)).checked), hcards.map(c => c._children.length));
+  check('the tick box does not take the card click', (() => {
+    let stopped = false; tickOf(0).onclick({ stopPropagation(){ stopped = true; } }); return stopped; })());
+  check('a start pin per route before any is hidden', !!startPins && startPins._layers.length === 12,
+        startPins && startPins._layers.length);
+  tickOf(5).checked = false; tickOf(5).onchange();
+  check('unticking removes the route lines from the map',
+        !inAny(polylines[10]) && !inAny(polylines[11]) && inAny(polylines[8]) && inAny(polylines[12]));
+  check('and its start pin, and only that one', startPins._layers.length === 11, startPins._layers.length);
+  check('the entry is shown as switched off, not removed',
+        / off\b/.test(hcards[5].className) && el('results')._children.length === 12, hcards[5].className);
+  tickOf(5).checked = true; tickOf(5).onchange();
+  check('re-ticking puts it all back',
+        inAny(polylines[10]) && inAny(polylines[11]) && startPins._layers.length === 12
+        && !/ off\b/.test(hcards[5].className));
+  // Route 7 is the highlighted one (from the line click above); hiding it must not leave
+  // everything else faded for the sake of something that is no longer drawn.
+  tickOf(7).checked = false; tickOf(7).onchange();
+  check('hiding the highlighted route clears the highlight',
+        polylines.filter((p, i) => i !== 14 && i !== 15).every(p => p.options.weight === 4)
+        && hcards.every(c => !/ sel\b/.test(c.className)), polylines.map(p => p.options.weight));
+  // Picking an entry that is switched off brings it back — a highlight you can't see is nothing.
+  hcards[7].onclick();
+  check('clicking a hidden route entry shows and highlights it',
+        tickOf(7).checked && inAny(polylines[14]) && polylines[14].options.weight === 8
+        && / sel\b/.test(hcards[7].className) && !/ off\b/.test(hcards[7].className));
+  tickOf(2).checked = false; tickOf(2).onchange();
+  check('hiding another route leaves the highlight on the picked one',
+        polylines[14].options.weight === 8 && / sel\b/.test(hcards[7].className));
   await search();
+  check('a new search starts with every route ticked',
+        el('results')._children.every(c => c._children.find(k => k.type === 'checkbox').checked));
   check('a new search starts with nothing picked',
         el('results')._children.every(c => !/ sel\b/.test(c.className)));
 
