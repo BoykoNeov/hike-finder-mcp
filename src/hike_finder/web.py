@@ -83,7 +83,9 @@ INDEX_HTML = """<!doctype html>
             background:#fffaf0; color:#7a4b00; font-size:12px; }
   .hike { border-top:1px solid #eee; padding:9px 0; cursor:pointer; }
   .hike:hover { background:#f6f8fa; }
+  .hike.sel { background:#eef6ff; box-shadow:inset 3px 0 0 #2563eb; }
   .hike .name { font-weight:600; }
+  .hike .sw { vertical-align:middle; margin-right:6px; }
   .hike .meta { color:#444; }
   .flags span { display:inline-block; background:#eef; border-radius:3px; padding:0 6px; margin:3px 4px 0 0; font-size:12px; }
   .muted { color:#888; font-size:12px; }
@@ -799,28 +801,79 @@ async function showQuota(){
   } catch (e){ /* counter is best-effort; ignore */ }
 }
 
+// How each listed route is told apart on the map. Colour varies fastest (so the first
+// nine routes are nine different solid colours), then the line pattern changes — a
+// second lap of the palette is dashed, a third dotted, and so on — which keeps two
+// routes apart for colour-blind readers and when the map has no room for more hues.
+// The same pair is drawn on the list entry, so entry and line can be matched by eye.
+const ROUTE_COLORS = ['#2563eb', '#dc2626', '#16a34a', '#9333ea', '#ea580c',
+                      '#0891b2', '#db2777', '#854d0e', '#111827'];
+const ROUTE_DASHES = [null, '10 6', '2 6', '14 5 3 5', '6 3 1 3'];
+function routeStyle(i){
+  return { color: ROUTE_COLORS[i % ROUTE_COLORS.length],
+           dash: ROUTE_DASHES[Math.floor(i / ROUTE_COLORS.length) % ROUTE_DASHES.length] };
+}
+// One entry per listed route: its drawn line(s) and its list element. `selectedHike`
+// is the entry currently highlighted (null = none, every line drawn normally).
+let hikeEntries = [];
+let selectedHike = null;
+function lineLook(entry){
+  // Normal / picked / pushed back. A near miss stays fainter than a real match when
+  // nothing is picked, so "this one only almost fits" is still visible on the map.
+  if (selectedHike === entry) return { weight: 8, opacity: 1 };
+  if (selectedHike) return { weight: 3, opacity: 0.25 };
+  return { weight: 4, opacity: entry.near ? 0.55 : 0.9 };
+}
+function paintHikes(){
+  hikeEntries.forEach(e => {
+    const look = lineLook(e);
+    e.lines.forEach(pl => { pl.setStyle(look); if (e === selectedHike) pl.bringToFront(); });
+    const on = e === selectedHike;
+    e.card.className = e.baseClass + (on ? ' sel' : '');
+  });
+}
+function selectHike(entry, opts){
+  // Highlight `entry` (null clears). Clicking the picked entry's card again un-picks it;
+  // clicking its line on the map just keeps it picked.
+  selectedHike = (opts && opts.toggle && selectedHike === entry) ? null : entry;
+  paintHikes();
+  if (selectedHike && opts && opts.scroll && selectedHike.card.scrollIntoView)
+    selectedHike.card.scrollIntoView({ block: 'nearest' });
+}
+function swatch(st){
+  // A short sample of the line exactly as drawn (same colour, same dash pattern).
+  return '<svg class="sw" width="34" height="8" aria-hidden="true"><line x1="0" y1="4" x2="34" y2="4"'
+    + ' stroke="' + st.color + '" stroke-width="4"'
+    + (st.dash ? ' stroke-dasharray="' + st.dash + '"' : '') + '/></svg>';
+}
+
 function render(hikes){
   const results = document.getElementById('results');
-  hikes.forEach(h => {
+  hikeEntries = []; selectedHike = null;     // a new result list starts with nothing picked
+  hikes.forEach((h, idx) => {
     // An unnamed route shows its reverse-geocoded place label when one was derived;
     // otherwise the truthful name (a real OSM name, or the route/<id> fallback).
     const dispName = h.place_name || h.name;
     const marker = L.marker([h.start.lat, h.start.lon]).addTo(markers)
       .bindPopup('<b>' + esc(dispName) + '</b><br>' + h.distance_km + ' km'
                  + (h.gain_m != null ? (', +' + h.gain_m + ' m') : ''));
-    // Draw the route line(s): near-miss amber, composed loop dashed purple, else blue.
+    // Draw the route line(s), each route in its own colour + line pattern (routeStyle).
     // geometry is a list of member ways, each an array of [lat, lon] points.
-    const color = h.near_miss ? '#d08700' : (h.composed ? '#7048e8' : '#2563eb');
-    const lines = [];
+    const st = routeStyle(idx);
+    const entry = { lines: [], card: null, baseClass: '', near: !!h.near_miss };
+    hikeEntries.push(entry);
     (h.geometry || []).forEach(way => {
       if (way && way.length >= 2){
-        const pl = L.polyline(way, { color, weight: 4, opacity: 0.8,
-                                     dashArray: h.composed ? '6 5' : null }).addTo(routeLines);
+        const pl = L.polyline(way, { color: st.color, weight: 4, opacity: entry.near ? 0.55 : 0.9,
+                                     dashArray: st.dash }).addTo(routeLines);
         pl.bindPopup('<b>' + esc(dispName) + '</b><br>' + h.distance_km + ' km'
                      + (h.gain_m != null ? (', +' + h.gain_m + ' m / -' + h.loss_m + ' m') : ''));
-        lines.push(pl);
+        // Clicking the line on the map picks the same route in the list.
+        pl.on('click', () => selectHike(entry, { scroll: true }));
+        entry.lines.push(pl);
       }
     });
+    const lines = entry.lines;
     const flags = [ h.circular ? 'loop' : 'one-way' ];
     if (h.car_access) flags.push('car');
     if (h.chairlift_access) flags.push('lift:' + esc(h.lift_type));
@@ -876,8 +929,10 @@ function render(hikes){
       ident += pct === 0 ? '; unmarked paths only' : '; ' + pct + '% on waymarked trails';
     }
     const el = document.createElement('div');
-    el.className = h.near_miss ? 'hike near' : 'hike';
-    el.innerHTML = '<div class="name">' + esc(dispName) + '</div>'
+    entry.baseClass = h.near_miss ? 'hike near' : 'hike';
+    entry.card = el;
+    el.className = entry.baseClass;
+    el.innerHTML = '<div class="name">' + swatch(st) + esc(dispName) + '</div>'
       + '<div class="meta">' + h.distance_km + ' km &middot; ' + gain + '</div>'
       + '<div class="flags">' + flags.map(f => '<span>' + f + '</span>').join('') + '</div>'
       + goesTo
@@ -885,6 +940,10 @@ function render(hikes){
       + note
       + '<div class="muted">' + ident + '</div>';
     el.onclick = () => {
+      // Highlight this route (the others fade back), then frame it. Clicking the same
+      // entry again clears the highlight.
+      selectHike(entry, { toggle: true });
+      if (selectedHike !== entry) return;
       // Frame the whole route if we drew it; otherwise just centre on the start.
       if (lines.length){
         try { map.fitBounds(L.featureGroup(lines).getBounds().pad(0.2)); }

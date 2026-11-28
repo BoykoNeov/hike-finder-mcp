@@ -6,6 +6,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- **Web map: every route looks different, and you can pick one.** Routes used to be drawn in
+  one of three colours, so most of a result list looked the same. Each listed route now gets
+  its own colour and line pattern (nine colours, then dashed, dotted and dash-dot versions),
+  with a matching sample beside its name in the list. Clicking a route in the list — or its
+  line on the map — thickens that route and fades the rest; clicking the list entry again
+  clears it. Near misses are drawn fainter instead of amber.
+
 ### Added
 
 - **Hikes from individual paths, not only named routes.** Every search now reads the whole

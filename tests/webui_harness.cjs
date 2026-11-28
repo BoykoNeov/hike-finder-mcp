@@ -45,6 +45,7 @@ const map = {
   },
 };
 const circleMarkers = [];
+const polylines = [];
 const shapeProto = { addTo(g){ if (g && g._layers) g._layers.push(this); return this; },
                      bindTooltip(){ return this; }, bindPopup(){ return this; },
                      openPopup(){}, on(){ return this; }, remove(){}, setBounds(b){ this._b = b; },
@@ -62,7 +63,14 @@ global.L = {
   // checking, and a plain layer-count would pass on any marker at all.
   circleMarker: (pt) => { circleMarkers.push(pt); return mk({}); },
   marker: () => mk({}),
-  polyline: () => mk({}),
+  // Recorded: the colour/dash/weight/opacity a route is drawn with, and what a click
+  // on it does — "each route looks different" and "picking one highlights it" are claims
+  // about those values, which a bare layer count could not catch.
+  polyline: (pts, opts) => { const pl = mk({ _pts: pts, options: { ...opts }, _front: 0, _click: [],
+      setStyle(s){ Object.assign(this.options, s); return this; },
+      bringToFront(){ this._front++; return this; },
+      on(ev, fn){ if (ev === 'click') this._click.push(fn); return this; } });
+    polylines.push(pl); return pl; },
   featureGroup: () => mk({ getBounds: () => map._bounds }),
   latLngBounds: (a, b) => mkBounds(a, b),
   DomEvent: { stop(){} },
@@ -183,6 +191,16 @@ const AREA_HIKES = [
     near_miss: false, notes: [], composed: false, composed_of: [], pois: [],
     destination: null, geometry: [[[50.72, 15.58], [50.74, 15.62]]] },
 ];
+// Twelve routes (more than the nine colours), one of them a near miss, so both "all look
+// different" and "the palette wraps onto a new line pattern" are exercised.
+const MANY_HIKES = Array.from({ length: 12 }, (_, i) => ({
+  osm_id: 100 + i, name: 'Route ' + i, ref: null, unnamed: false, place_name: null,
+  distance_km: 5 + i, gain_m: 100, loss_m: 100, circular: false, car_access: false,
+  chairlift_access: false, lift_type: null, start: { lat: 50.70 + i * 0.01, lon: 15.58 },
+  near_miss: i === 3, notes: [], composed: i % 2 === 0, composed_of: [], pois: [],
+  destination: null,
+  geometry: [[[50.70 + i * 0.01, 15.58], [50.71 + i * 0.01, 15.60]],
+             [[50.71 + i * 0.01, 15.60], [50.72 + i * 0.01, 15.61]]] }));
 // The two things a search can carry beyond its routes (see web.py's `_area_notices`).
 // They are rendered DIFFERENTLY, which is the whole reason each carries a `kind`:
 // `no_routes` replaces the status line it contradicts, `ferrata_gap` gets its own box
@@ -215,6 +233,7 @@ function hikesReply(url) {
   // result exists to hide behind.
   if (/area=nofer/.test(url)) return { hikes: AREA_HIKES, notices: [FERRATA_GAP] };
   if (/area=norelations/.test(url)) return { hikes: [], notices: [NO_ROUTES] };
+  if (/area=manyroutes/.test(url)) return { hikes: MANY_HIKES, notices: [] };
   // A POINT mode over a region OSM maps no route relations in. Keyed on Kamikochi's
   // latitude (824 mapped path ways, zero route relations — the case measured in this
   // repo), and placed ABOVE the to_poi rule below, which would otherwise shadow it and
@@ -592,6 +611,70 @@ const fire = (ev, latlng) => (handlers[ev] || []).forEach(f => f({ latlng }));
         shown[0]);
   check('a mixed loop names its trails and its waymarked share',
         /composed of 1801 \+ 4201; 65% on waymarked trails/.test(shown[1]), shown[1]);
+
+  // Routes must be told apart on the map, and picking one in the list must highlight it.
+  el('area').value = 'manyroutes';
+  el('notices')._children.length = 0;
+  el('results')._children.length = 0;
+  polylines.length = 0;
+  await search();
+  const hcards = el('results')._children;
+  check('twelve routes listed', hcards.length === 12, hcards.length);
+  check('two member ways each → 24 lines drawn', polylines.length === 24, polylines.length);
+  const look = (i) => polylines[i * 2].options;         // first line of route i
+  const sig = (i) => look(i).color + '|' + look(i).dashArray;
+  check('every route gets its own colour + pattern',
+        new Set(Array.from({ length: 12 }, (_, i) => sig(i))).size === 12,
+        Array.from({ length: 12 }, (_, i) => sig(i)));
+  check('the first nine are nine different solid colours',
+        new Set(Array.from({ length: 9 }, (_, i) => look(i).color)).size === 9
+        && Array.from({ length: 9 }, (_, i) => look(i).dashArray).every(d => !d),
+        Array.from({ length: 9 }, (_, i) => sig(i)));
+  check('the palette wraps onto a different line pattern, not the same line',
+        look(9).dashArray && look(9).color === look(0).color, [sig(0), sig(9)]);
+  check('a route\'s member ways share one look',
+        polylines[0].options.color === polylines[1].options.color
+        && polylines[0].options.dashArray === polylines[1].options.dashArray);
+  check('composed vs relation no longer decides the colour',
+        look(0).color !== look(1).color && look(1).color !== look(2).color);
+  check('the list entry carries the same colour + pattern as its line',
+        hcards[1].innerHTML.includes('stroke="' + look(1).color + '"')
+        && hcards[9].innerHTML.includes('stroke-dasharray="' + look(9).dashArray + '"'),
+        hcards[9].innerHTML);
+  check('nothing is highlighted before a pick',
+        polylines.every(p => p.options.weight === 4) && hcards.every(c => !/ sel\b/.test(c.className)));
+  check('a near miss is drawn fainter than a real match',
+        look(3).opacity < look(2).opacity, [look(3).opacity, look(2).opacity]);
+
+  hcards[5].onclick();
+  check('picking an entry thickens its lines and brings them forward',
+        polylines[10].options.weight === 8 && polylines[11].options.weight === 8
+        && polylines[10]._front > 0 && polylines[11]._front > 0,
+        [polylines[10].options.weight, polylines[10]._front]);
+  check('and fades every other route', polylines.filter((p, i) => i < 10 || i > 11)
+        .every(p => p.options.weight === 3 && p.options.opacity < 0.5));
+  check('the picked entry is marked in the list, and only it',
+        / sel\b/.test(hcards[5].className) && hcards.filter(c => / sel\b/.test(c.className)).length === 1,
+        hcards.map(c => c.className));
+  check('the picked route keeps its own colour', look(5).color !== look(4).color);
+  hcards[2].onclick();
+  check('picking another moves the highlight',
+        polylines[4].options.weight === 8 && polylines[10].options.weight === 3
+        && !/ sel\b/.test(hcards[5].className) && / sel\b/.test(hcards[2].className),
+        [polylines[4].options.weight, polylines[10].options.weight]);
+  hcards[2].onclick();
+  check('picking the same entry again clears the highlight',
+        polylines.every(p => p.options.weight === 4) && hcards.every(c => !/ sel\b/.test(c.className)));
+  polylines[14]._click[0]();                           // click route 7's line on the map
+  check('clicking a line on the map picks that route in the list',
+        / sel\b/.test(hcards[7].className) && polylines[14].options.weight === 8
+        && polylines[0].options.weight === 3, hcards[7].className);
+  polylines[14]._click[0]();
+  check('clicking the line again keeps it picked (only the list toggles)',
+        / sel\b/.test(hcards[7].className));
+  await search();
+  check('a new search starts with nothing picked',
+        el('results')._children.every(c => !/ sel\b/.test(c.className)));
 
   // And the quiet direction, which is what makes either one a signal: a search with
   // nothing to caveat renders no notice at all.

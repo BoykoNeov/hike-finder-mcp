@@ -1122,9 +1122,11 @@ geometry** — every member way, no elevation — so it keeps all legs and match
 distance rather than dropping a leg; its gain/loss still ride in the track's description.
 
 **In the Web UI**, the same two formats are **Download GPX / Download GeoJSON** buttons —
-they hand you the routes currently listed — and the map now **draws each route line** (amber
-for a near-miss, dashed purple for a composed loop) so you can see the shape before you save
-it. Over **MCP**, `find_hikes` takes a `format: "gpx" | "geojson"` argument that returns the
+they hand you the routes currently listed — and the map now **draws each route line** so you
+can see the shape before you save it. Every listed route gets its own colour and line pattern
+(nine colours, then the same colours dashed, dotted, …), shown as a small sample next to its
+name in the list. Click a route in the list — or its line on the map — to highlight it and
+fade the others; click the list entry again to clear. A near-miss is drawn fainter. Over **MCP**, `find_hikes` takes a `format: "gpx" | "geojson"` argument that returns the
 serialised file as text.
 
 ---
